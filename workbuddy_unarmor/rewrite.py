@@ -97,8 +97,29 @@ def patch_bytes(raw: bytes, ops: list[Op]) -> tuple[bytes, PatchResult]:
     return data, result
 
 
+def write_inplace(path: Path, data: bytes) -> None:
+    """Overwrite the file through its existing handle.
+
+    Windows refuses to rename over a file another process holds open, so the
+    atomic-replace path fails with WinError 5 while WorkBuddy is running.
+    Rewriting in place keeps the same file identity and cannot lose the race
+    with an open reader. Callers must hand in bytes of equal length.
+    """
+    with open(path, "r+b") as stream:
+        stream.seek(0)
+        stream.write(data)
+        stream.truncate(len(data))
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def write_atomic(path: Path, data: bytes) -> None:
-    """Write through a sibling temp file so a reader never sees a half file."""
+    """Write through a sibling temp file so a reader never sees a half file.
+
+    Falls back to an in-place rewrite when the rename is refused because the
+    target is open in another process. The fallback is only used when the new
+    payload is the same size as the file already on disk.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
     tmp = Path(tmp_name)
@@ -110,6 +131,11 @@ def write_atomic(path: Path, data: bytes) -> None:
         if path.exists():
             shutil.copymode(path, tmp)
         os.replace(tmp, path)
+    except PermissionError:
+        if path.exists() and path.stat().st_size == len(data):
+            write_inplace(path, data)
+        else:
+            raise
     finally:
         if tmp.exists():
             try:

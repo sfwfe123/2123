@@ -9,6 +9,7 @@ reads it.
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Callable
@@ -17,7 +18,16 @@ from .locations import Locations, product_config_files
 from .targets import ProductConfigTarget
 
 DEFAULT_INTERVAL = 0.2
+SETTLE_SECONDS = 0.35
 
+
+def _is_valid_json(path: Path) -> bool:
+    """Cheap guard: never rewrite a snapshot that does not parse."""
+    try:
+        json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    return True
 
 def _key(path: Path) -> tuple[int, int] | None:
     try:
@@ -27,18 +37,50 @@ def _key(path: Path) -> tuple[int, int] | None:
     return (info.st_mtime_ns, info.st_size)
 
 
-def scan_once(loc: Locations, seen: dict[str, tuple[int, int]]) -> list[str]:
-    """One pass. Returns human-readable lines for whatever changed."""
+SettleState = tuple[tuple[int, int], float | None]
+
+
+def scan_once(
+    loc: Locations,
+    seen: dict[str, SettleState],
+    settle: float = SETTLE_SECONDS,
+    now: float | None = None,
+) -> list[str]:
+    """One pass. Returns human-readable lines for whatever changed.
+
+    A snapshot is only touched once its (mtime, size) has held still for
+    settle seconds. The main process writes the file and keeps appending to
+    it; rewriting a half-written snapshot would corrupt it.
+    """
     events: list[str] = []
+    stamp_now = time.time() if now is None else now
     for path in product_config_files(loc):
         key = _key(path)
         if key is None:
             continue
-        stamp = "%s:%s" % key
-        if seen.get(str(path)) == key:
+        name = str(path)
+        state = seen.get(name)
+        if state is None or state[0] != key:
+            seen[name] = (key, stamp_now)
             continue
-        seen[str(path)] = key
+        first_seen = state[1]
+        if first_seen is None:
+            continue
+        if stamp_now - first_seen < settle:
+            continue
+        again = _key(path)
+        if again != key:
+            seen[name] = (again or key, stamp_now)
+            continue
+        if not _is_valid_json(path):
+            # The main process is mid-write or the snapshot is unusable.
+            # Leave it alone and look again on a later pass.
+            seen[name] = (key, None)
+            continue
         result = ProductConfigTarget(path).apply(dry=False)
+        seen[name] = (key, None)
+        if result.status == "error":
+            seen.pop(name, None)
         if result.status == "applied" and result.patch is not None:
             detail = ",".join(result.patch.applied) or "-"
             events.append("%s patched [%s] %d bytes" % (path.name, detail, result.patch.new_size))
@@ -56,7 +98,7 @@ def run(
     max_rounds: int | None = None,
 ) -> None:
     """Loop until interrupted. once=True performs a single pass."""
-    seen: dict[str, tuple[int, int]] = {}
+    seen: dict[str, SettleState] = {}
     rounds = 0
     stream = None
     if log_path is not None:

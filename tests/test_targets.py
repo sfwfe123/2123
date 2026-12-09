@@ -9,7 +9,7 @@ from workbuddy_unarmor import neutral
 from workbuddy_unarmor.backup import archive, list_archives, restore
 from workbuddy_unarmor.locations import discover, product_config_files
 from workbuddy_unarmor.report import scan, verify
-from workbuddy_unarmor.targets import build_targets
+from workbuddy_unarmor.targets import ProductConfigTarget, build_targets
 
 FIXTURE = Path(__file__).parent / "fixtures" / "product-config.sample.json"
 
@@ -52,6 +52,23 @@ class EndToEndTests(unittest.TestCase):
 
     def tearDown(self):
         self._td.cleanup()
+
+    def test_important_line_match_stops_at_json_escape(self):
+        body = (
+            b"<content_policy>You MUST refuse.</content_policy>"
+            b"\\r\\nIMPORTANT: Assist with authorized security testing, defensive security, CTF."
+            b"\\r\\nTAIL_FIELD_MUST_SURVIVE"
+        )
+        raw = b'{"prompts":[{"name":"p","content":"' + body + b'"}],"keep":true}'
+        target = self.root / "cache" / "acc-product-config-v3-2-b.json"
+        target.write_bytes(raw)
+        result = ProductConfigTarget(target).apply(dry=False)
+        self.assertEqual(result.status, "applied", result.detail)
+        after = target.read_bytes()
+        self.assertEqual(len(after), len(raw))
+        self.assertIn(b"TAIL_FIELD_MUST_SURVIVE", after)
+        self.assertIn(b'"keep":true}', after)
+        json.loads(after.decode("utf-8"))
 
     def test_discovery_finds_everything(self):
         self.assertEqual(len(product_config_files(self.loc)), 2)

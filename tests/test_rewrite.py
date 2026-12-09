@@ -86,5 +86,24 @@ class WriteAtomicTests(unittest.TestCase):
         self.assertEqual(sha256_bytes(b"abc"), hashlib.sha256(b"abc").hexdigest())
 
 
+    def test_falls_back_when_rename_is_refused(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "locked.json"
+            p.write_bytes(b"A" * 32)
+            with mock.patch("workbuddy_unarmor.rewrite.os.replace", side_effect=PermissionError(13, "denied")):
+                write_atomic(p, b"B" * 32)
+            self.assertEqual(p.read_bytes(), b"B" * 32)
+
+    def test_raises_when_size_differs_and_rename_refused(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "locked2.json"
+            p.write_bytes(b"A" * 32)
+            with mock.patch("workbuddy_unarmor.rewrite.os.replace", side_effect=PermissionError(13, "denied")):
+                with self.assertRaises(PermissionError):
+                    write_atomic(p, b"B" * 16)
+            self.assertEqual(p.read_bytes(), b"A" * 32)
+
 if __name__ == "__main__":
     unittest.main()

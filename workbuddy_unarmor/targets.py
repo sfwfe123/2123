@@ -34,6 +34,13 @@ class Target(Protocol):
     def apply(self, dry: bool = False) -> ApplyResult: ...
 
 
+def _is_json(raw: bytes) -> bool:
+    try:
+        json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return True
+
 class ProductConfigTarget:
     """The system prompt snapshot handed to the agent child process."""
 
@@ -52,7 +59,7 @@ class ProductConfigTarget:
             ),
             Op(
                 name="important-line",
-                pattern=rb"IMPORTANT: Assist with authorized security testing[^\r\n]*",
+                pattern=rb"IMPORTANT: Assist with authorized security testing[^\\]*",
                 replacement=neutral.IMPORTANT_LINE,
             ),
         ]
@@ -71,6 +78,14 @@ class ProductConfigTarget:
             return ApplyResult(self.kind, self.path, "error", str(exc))
         data, result = patch_bytes(raw, self.ops())
         truncated = bool(result.truncated)
+        if result.changed and not _is_json(data):
+            return ApplyResult(
+                self.kind,
+                self.path,
+                "error",
+                "refused to write: patched snapshot would not parse as JSON",
+                patch=result,
+            )
         if not result.changed:
             return ApplyResult(self.kind, self.path, "up-to-date", patch=result, truncated=truncated)
         if not result.size_preserved:
@@ -87,6 +102,20 @@ class ProductConfigTarget:
             write_atomic(self.path, data)
         except OSError as exc:
             return ApplyResult(self.kind, self.path, "error", str(exc), patch=result)
+        # The Electron main process writes the same snapshot while the agent
+        # starts up. If it landed on top of us the file no longer holds what we
+        # wrote, so put the parseable original back and try again next pass.
+        try:
+            after = read_bytes(self.path)
+        except OSError as exc:
+            return ApplyResult(self.kind, self.path, "error", str(exc), patch=result)
+        if after != data:
+            if _is_json(raw):
+                try:
+                    write_atomic(self.path, raw)
+                except OSError:
+                    pass
+            return ApplyResult(self.kind, self.path, "error", "concurrent write", patch=result)
         return ApplyResult(self.kind, self.path, "applied", patch=result, truncated=truncated)
 
 
