@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "workbuddy-unarmor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Neutralize injected jailbreak fingerprints in the WorkBuddy system prompt without changing a single byte of file size."
 readme = "README.md"
 requires-python = ">=3.10"
