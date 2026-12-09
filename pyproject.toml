@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workbuddy-unarmor"
+version = "0.1.0"
+description = "Neutralize injected jailbreak fingerprints in the WorkBuddy system prompt without changing a single byte of file size."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "YG" }]
+keywords = ["workbuddy", "product-config", "electron", "prompt-hygiene", "spill"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Console",
+    "Operating System :: Microsoft :: Windows",
+]
+dependencies = []
+
+[project.scripts]
+unarmor = "workbuddy_unarmor.cli:main"
+
+[tool.setuptools]
+packages = ["workbuddy_unarmor"]
